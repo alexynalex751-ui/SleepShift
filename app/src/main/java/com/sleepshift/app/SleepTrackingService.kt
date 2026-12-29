@@ -34,6 +34,9 @@ class SleepTrackingService : Service(), SensorEventListener {
     private var motionCount = 0
     private var startMillis = 0L
 
+    private val noiseTimeline = mutableListOf<Double>()
+    private val motionTimeline = mutableListOf<Double>()
+
     override fun onCreate() {
         super.onCreate()
         createChannel()
@@ -55,6 +58,8 @@ class SleepTrackingService : Service(), SensorEventListener {
         noiseCount = 0
         motionSum = 0.0
         motionCount = 0
+        noiseTimeline.clear()
+        motionTimeline.clear()
         isRunning = true
 
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -91,6 +96,7 @@ class SleepTrackingService : Service(), SensorEventListener {
             Thread {
                 val buf = ShortArray(1024)
                 var lastTick = System.currentTimeMillis()
+                var lastTimelineTick = System.currentTimeMillis()
                 while (recording) {
                     val n = audioRecord?.read(buf, 0, buf.size) ?: -1
                     if (n > 0) {
@@ -106,6 +112,13 @@ class SleepTrackingService : Service(), SensorEventListener {
                         if (now - lastTick >= 1000) {
                             elapsedSeconds = ((now - startMillis) / 1000).toInt()
                             lastTick = now
+                        }
+                        if (now - lastTimelineTick >= 30_000 && noiseTimeline.size < 480) {
+                            synchronized(this@SleepTrackingService) {
+                                noiseTimeline.add(liveNoise)
+                                motionTimeline.add(liveMotion)
+                            }
+                            lastTimelineTick = now
                         }
                     }
                 }
@@ -142,7 +155,6 @@ class SleepTrackingService : Service(), SensorEventListener {
         val avgNoise = if (noiseCount > 0) noiseSum / noiseCount else 0.0
         val avgMotion = if (motionCount > 0) motionSum / motionCount else 0.0
 
-        // Эвристическая оценка качества и стадий
         val quality = when {
             avgMotion < 10.5 && avgNoise < 1500 -> 88
             avgMotion < 11.0 -> 76
@@ -150,9 +162,11 @@ class SleepTrackingService : Service(), SensorEventListener {
         }
 
         val stages = mutableListOf<Int>()
-        val totalPoints = 24
-        for (i in 0 until totalPoints) {
-            val pos = i.toDouble() / totalPoints
+        val points = 24
+        val noiseTlCopy = noiseTimeline.toList()
+        val motionTlCopy = motionTimeline.toList()
+        for (i in 0 until points) {
+            val pos = i.toDouble() / points
             val stage = when {
                 pos < 0.08 -> 0
                 pos < 0.28 -> 3
@@ -174,7 +188,9 @@ class SleepTrackingService : Service(), SensorEventListener {
             avgNoise = avgNoise,
             avgMotion = avgMotion,
             qualityScore = quality,
-            stages = stages
+            stages = stages,
+            noiseTimeline = noiseTlCopy,
+            motionTimeline = motionTlCopy
         )
 
         try {
