@@ -1,89 +1,131 @@
 package com.sleepshift.app
 
-import android.app.AlarmManager
-import android.app.PendingIntent
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import android.content.pm.ServiceInfo
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Build
-import android.provider.Settings
-import java.util.Calendar
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import kotlinx.coroutines.*
+import kotlin.math.sqrt
 
-object AlarmScheduler {
-    private const val PREFS = "sleep_prefs"
-    private const val KEY_ENABLED = "alarm_enabled"
-    private const val KEY_HOUR = "alarm_hour"
-    private const val KEY_MIN = "alarm_min"
-    private const val KEY_WINDOW = "alarm_window"
-
-    fun isEnabled(ctx: Context): Boolean =
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)
-
-    fun getTime(ctx: Context): Pair<Int, Int> {
-        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        return p.getInt(KEY_HOUR, 6) to p.getInt(KEY_MIN, 30)
-    }
-
-    fun getWindow(ctx: Context): Int =
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_WINDOW, 30)
-
-    fun setWindow(ctx: Context, minutes: Int) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putInt(KEY_WINDOW, minutes).apply()
-    }
-
-    fun setEnabled(ctx: Context, enabled: Boolean) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY_ENABLED, enabled).apply()
-        if (enabled) schedule(ctx) else cancel(ctx)
-    }
-
-    fun setTime(ctx: Context, hour: Int, minute: Int) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putInt(KEY_HOUR, hour).putInt(KEY_MIN, minute).apply()
-        if (isEnabled(ctx)) schedule(ctx)
-    }
-
-    fun schedule(ctx: Context) {
-        val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val (h, m) = getTime(ctx)
-        val window = getWindow(ctx)
-        val cal = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, h)
-            set(Calendar.MINUTE, m)
-            set(Calendar.SECOND, 0)
-            if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR, 1)
+class SmartAlarmStartReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val deadline = intent.getLongExtra("deadline", 0L)
+        val svc = Intent(context, SmartAlarmService::class.java).putExtra("deadline", deadline)
+        if (Build.VERSION.SDK_INT >= 26) {
+            context.startForegroundService(svc)
+        } else {
+            context.startService(svc)
         }
-        // Умное окно: будим чуть раньше, если окно > 0
-        val triggerAt = if (window > 0) cal.timeInMillis - window * 60_000L else cal.timeInMillis
-        val pi = pendingIntent(ctx)
-        if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) return
-        am.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAt.coerceAtLeast(System.currentTimeMillis() + 5000), pi), pi)
+    }
+}
+
+class SmartAlarmService : Service(), SensorEventListener {
+    private var sensorManager: SensorManager? = null
+    private var accel: Sensor? = null
+    private var deadlineMillis = 0L
+    private var startMillis = 0L
+    private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    private var triggered = false
+
+    override fun onCreate() {
+        super.onCreate()
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        accel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     }
 
-    fun cancel(ctx: Context) {
-        val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        am.cancel(pendingIntent(ctx))
-    }
-
-    private fun pendingIntent(ctx: Context): PendingIntent {
-        val intent = Intent(ctx, AlarmReceiver::class.java)
-        return PendingIntent.getBroadcast(
-            ctx, 42, intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-    }
-
-    fun rescheduleIfEnabled(ctx: Context) {
-        if (isEnabled(ctx)) schedule(ctx)
-    }
-
-    fun openExactAlarmSettings(ctx: Context) {
-        if (Build.VERSION.SDK_INT >= 31) {
-            val i = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
-            i.data = Uri.parse("package:${ctx.packageName}")
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            ctx.startActivity(i)
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        deadlineMillis = intent?.getLongExtra("deadline", 0L) ?: 0L
+        if (deadlineMillis <= 0L) {
+            val cal = java.util.Calendar.getInstance()
+            val (h, m) = AlarmScheduler.getTime(this)
+            cal.set(java.util.Calendar.HOUR_OF_DAY, h)
+            cal.set(java.util.Calendar.MINUTE, m)
+            cal.set(java.util.Calendar.SECOND, 0)
+            if (cal.timeInMillis <= System.currentTimeMillis()) cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+            deadlineMillis = cal.timeInMillis
         }
+        startMillis = System.currentTimeMillis()
+        triggered = false
+
+        createChannel()
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("Умный будильник")
+            .setContentText("Следим за фазой сна до пробуждения")
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setOngoing(true)
+            .build()
+
+        val type = if (Build.VERSION.SDK_INT >= 34)
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        else 0
+        ServiceCompat.startForeground(this, 2, notification, type)
+
+        sensorManager?.registerListener(this, accel, SensorManager.SENSOR_DELAY_NORMAL)
+
+        scope.launch {
+            while (isActive && !triggered) {
+                val now = System.currentTimeMillis()
+                if (now >= deadlineMillis - 60_000L) {
+                    fireAlarm()
+                    break
+                }
+                delay(1000)
+            }
+        }
+        return START_STICKY
+    }
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (triggered || event?.sensor?.type != Sensor.TYPE_ACCELEROMETER) return
+        val now = System.currentTimeMillis()
+        if (now - startMillis < 90_000L) return // даём 1.5 минуты на успокоение
+        val x = event.values[0]; val y = event.values[1]; val z = event.values[2]
+        val mag = sqrt((x * x + y * y + z * z).toDouble())
+        if (mag > 11.3) {
+            fireAlarm()
+        }
+    }
+
+    private fun fireAlarm() {
+        if (triggered) return
+        triggered = true
+        val intent = Intent(this, AlarmReceiver::class.java).apply {
+            putExtra("smart", true)
+        }
+        sendBroadcast(intent)
+        stopSelf()
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    override fun onDestroy() {
+        sensorManager?.unregisterListener(this)
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun createChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val ch = NotificationChannel(CHANNEL_ID, "Умный будильник", NotificationManager.IMPORTANCE_LOW)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
+        }
+    }
+
+    companion object {
+        const val CHANNEL_ID = "smart_alarm_service"
+        @Volatile var isRunning = false
     }
 }
