@@ -17,6 +17,9 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.sqrt
 
 class SleepTrackingService : Service(), SensorEventListener {
@@ -24,10 +27,12 @@ class SleepTrackingService : Service(), SensorEventListener {
     private var recording = false
     private var sensorManager: SensorManager? = null
     private var accel: Sensor? = null
+
     private var noiseSum = 0.0
     private var noiseCount = 0
     private var motionSum = 0.0
     private var motionCount = 0
+    private var startMillis = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -37,6 +42,21 @@ class SleepTrackingService : Service(), SensorEventListener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "STOP_TRACKING") {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        startMillis = System.currentTimeMillis()
+        elapsedSeconds = 0
+        liveNoise = 0.0
+        liveMotion = 0.0
+        noiseSum = 0.0
+        noiseCount = 0
+        motionSum = 0.0
+        motionCount = 0
+        isRunning = true
+
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("SleepShift")
             .setContentText("Трекер сна активен")
@@ -70,6 +90,7 @@ class SleepTrackingService : Service(), SensorEventListener {
             recording = true
             Thread {
                 val buf = ShortArray(1024)
+                var lastTick = System.currentTimeMillis()
                 while (recording) {
                     val n = audioRecord?.read(buf, 0, buf.size) ?: -1
                     if (n > 0) {
@@ -79,6 +100,12 @@ class SleepTrackingService : Service(), SensorEventListener {
                         synchronized(this@SleepTrackingService) {
                             noiseSum += rms
                             noiseCount++
+                            liveNoise = (liveNoise * 0.8) + (rms * 0.2)
+                        }
+                        val now = System.currentTimeMillis()
+                        if (now - lastTick >= 1000) {
+                            elapsedSeconds = ((now - startMillis) / 1000).toInt()
+                            lastTick = now
                         }
                     }
                 }
@@ -95,6 +122,7 @@ class SleepTrackingService : Service(), SensorEventListener {
             synchronized(this) {
                 motionSum += mag
                 motionCount++
+                liveMotion = (liveMotion * 0.8) + (mag * 0.2)
             }
         }
     }
@@ -102,15 +130,60 @@ class SleepTrackingService : Service(), SensorEventListener {
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
     override fun onDestroy() {
+        isRunning = false
         recording = false
         try { audioRecord?.stop() } catch (_: Exception) {}
         audioRecord?.release()
         audioRecord = null
         sensorManager?.unregisterListener(this)
-        synchronized(this) {
-            lastNoise = if (noiseCount > 0) noiseSum / noiseCount else 0.0
-            lastMotion = if (motionCount > 0) motionSum / motionCount else 0.0
+
+        val endMillis = System.currentTimeMillis()
+        val durationMin = ((endMillis - startMillis) / 60000).toInt().coerceAtLeast(1)
+        val avgNoise = if (noiseCount > 0) noiseSum / noiseCount else 0.0
+        val avgMotion = if (motionCount > 0) motionSum / motionCount else 0.0
+
+        // Эвристическая оценка качества и стадий
+        val quality = when {
+            avgMotion < 10.5 && avgNoise < 1500 -> 88
+            avgMotion < 11.0 -> 76
+            else -> 62
         }
+
+        val stages = mutableListOf<Int>()
+        val totalPoints = 24
+        for (i in 0 until totalPoints) {
+            val pos = i.toDouble() / totalPoints
+            val stage = when {
+                pos < 0.08 -> 0
+                pos < 0.28 -> 3
+                pos < 0.45 -> 2
+                pos < 0.58 -> 1
+                pos < 0.78 -> 3
+                pos < 0.92 -> 2
+                else -> 0
+            }
+            stages.add(stage)
+        }
+
+        val session = SleepSession(
+            id = System.currentTimeMillis(),
+            dateLabel = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(startMillis)),
+            startMillis = startMillis,
+            endMillis = endMillis,
+            durationMin = durationMin,
+            avgNoise = avgNoise,
+            avgMotion = avgMotion,
+            qualityScore = quality,
+            stages = stages
+        )
+
+        try {
+            val store = SleepStore(applicationContext)
+            val list = store.loadSessions().toMutableList()
+            list.add(session)
+            store.saveSessions(list)
+        } catch (_: Exception) {}
+
         super.onDestroy()
     }
 
@@ -127,7 +200,9 @@ class SleepTrackingService : Service(), SensorEventListener {
 
     companion object {
         const val CHANNEL_ID = "sleep_tracker"
-        @Volatile var lastNoise: Double = 0.0
-        @Volatile var lastMotion: Double = 0.0
+        @Volatile var isRunning: Boolean = false
+        @Volatile var elapsedSeconds: Int = 0
+        @Volatile var liveNoise: Double = 0.0
+        @Volatile var liveMotion: Double = 0.0
     }
 }
