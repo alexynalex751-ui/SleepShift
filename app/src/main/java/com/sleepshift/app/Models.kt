@@ -105,7 +105,8 @@ fun currentCycleIndex(settings: AppSettings): Int {
 fun calcSleepDebtMinutes(sessions: List<SleepSession>, settings: AppSettings, days: Int = 7): Int {
     val targetPerDay = (settings.targetSleepHours * 60).toInt()
     val recent = sessions.takeLast(days)
+    if (recent.isEmpty()) return 0
     val actual = recent.sumOf { it.durationMin }
-    val expected = targetPerDay * days
+    val expected = targetPerDay * recent.size
     return (expected - actual).coerceAtLeast(0)
 }
