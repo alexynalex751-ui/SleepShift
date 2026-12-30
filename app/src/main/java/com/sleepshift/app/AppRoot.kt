@@ -1,3 +1,4 @@
+
 package com.sleepshift.app
 
 import android.Manifest
@@ -30,9 +31,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -118,7 +122,6 @@ fun HomeScreen(vm: AppViewModel, onRequestAudio: () -> Unit) {
     val debtMin = calcSleepDebtMinutes(sessions, settings)
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        // Дни цикла
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             CYCLE.forEachIndexed { i, d ->
                 val active = i == activeDay
@@ -172,7 +175,6 @@ fun HomeScreen(vm: AppViewModel, onRequestAudio: () -> Unit) {
 
         Spacer(Modifier.height(12.dp))
 
-        // Главная карточка
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = Color(0xFF11182C))
@@ -208,7 +210,6 @@ fun HomeScreen(vm: AppViewModel, onRequestAudio: () -> Unit) {
 
         Spacer(Modifier.height(12.dp))
 
-        // Сценарий
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = Color(0xFF11182C))
@@ -238,7 +239,6 @@ fun HomeScreen(vm: AppViewModel, onRequestAudio: () -> Unit) {
 
         Spacer(Modifier.height(12.dp))
 
-        // Кнопки
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(
                 onClick = {
@@ -347,7 +347,6 @@ fun HomeScreen(vm: AppViewModel, onRequestAudio: () -> Unit) {
 
         Spacer(Modifier.height(12.dp))
 
-        // Шум + таймер
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = Color(0xFF11182C))
@@ -616,7 +615,6 @@ fun StatsScreen(vm: AppViewModel) {
     val avgQuality = if (sessions.isNotEmpty()) sessions.map { it.qualityScore }.average().toInt() else 0
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        // Сводка
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = Color(0xFF11182C))
@@ -649,7 +647,6 @@ fun StatsScreen(vm: AppViewModel) {
 
         Spacer(Modifier.height(12.dp))
 
-        // Тренд сна (7/30 дней)
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = Color(0xFF11182C))
@@ -687,19 +684,16 @@ fun StatsScreen(vm: AppViewModel) {
                     val padT = 8f
                     val plotH = size.height - padT - padB
 
-                    // Линия цели
                     val targetY = padT + plotH * (1f - targetMin / maxVal)
                     drawLine(
                         Color(0x88FFB84D),
                         Offset(0f, targetY),
                         Offset(size.width, targetY),
                         2f,
-                        pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
                     )
 
-                    if (trendSessions.isEmpty()) {
-                        return@Canvas
-                    }
+                    if (trendSessions.isEmpty()) return@Canvas
                     val count = trendSessions.size
                     val gap = 8f
                     val barW = ((size.width - gap * (count + 1)) / count).coerceAtLeast(6f)
@@ -715,8 +709,8 @@ fun StatsScreen(vm: AppViewModel) {
                         drawRoundRect(
                             color = color,
                             topLeft = Offset(x, yTop),
-                            size = androidx.compose.ui.geometry.Size(barW, h),
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f)
+                            size = Size(barW, h),
+                            cornerRadius = CornerRadius(6f, 6f)
                         )
                     }
                 }
@@ -729,7 +723,6 @@ fun StatsScreen(vm: AppViewModel) {
 
         Spacer(Modifier.height(12.dp))
 
-        // Гипнограмма
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = Color(0xFF11182C))
@@ -789,16 +782,15 @@ fun StatsScreen(vm: AppViewModel) {
 
         Spacer(Modifier.height(12.dp))
 
-        // График шума и движения
         val lastSession = sessions.lastOrNull()
-        if (lastSession != null && (lastSession.noiseTimeline.isNotEmpty() || lastSession.motionTimeline.isNotEmpty())) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF11182C))
-            ) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("Шум и движение за ночь", fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(8.dp))
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF11182C))
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Text("Шум и движение за ночь", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                if (lastSession != null && (lastSession.noiseTimeline.isNotEmpty() || lastSession.motionTimeline.isNotEmpty())) {
                     Canvas(Modifier.fillMaxWidth().height(130.dp)) {
                         val padT = 8f
                         val padB = 8f
@@ -837,42 +829,26 @@ fun StatsScreen(vm: AppViewModel) {
                         Text("— Шум", fontSize = 11.sp, color = Color(0xFF6C8CFF))
                         Text("— Движение", fontSize = 11.sp, color = Color(0xFF39D98A))
                     }
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedButton(
-                        onClick = { vm.addDemoSession() },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.Add, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Добавить демо-сессию")
-                    }
+                } else {
+                    Text(
+                        "Запишите сессию трекером или добавьте демо-сессию, чтобы увидеть графики.",
+                        fontSize = 12.sp, color = Color(0xFF8B96B8)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { vm.addDemoSession() },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Add, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Добавить демо-сессию")
                 }
             }
-            Spacer(Modifier.height(12.dp))
-        } else {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF11182C))
-            ) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("Шум и движение за ночь", fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(8.dp))
-                    Text("Запишите сессию трекером или добавьте демо-сессию, чтобы увидеть графики.", fontSize = 12.sp, color = Color(0xFF8B96B8))
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = { vm.addDemoSession() },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.Add, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Добавить демо-сессию")
-                    }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
         }
 
-        // История
+        Spacer(Modifier.height(12.dp))
+
         if (sessions.isNotEmpty()) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -906,7 +882,6 @@ fun StatsScreen(vm: AppViewModel) {
             Spacer(Modifier.height(12.dp))
         }
 
-        // Дневник
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = Color(0xFF11182C))
@@ -952,4 +927,279 @@ fun SettingsScreen(vm: AppViewModel, onRequestAudio: () -> Unit, onRequestNotif:
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             try {
-                val text = ctx
+                val text = ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                if (text != null && vm.importJson(text)) {
+                    Toast.makeText(ctx, "Данные импортированы", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(ctx, "Не удалось импортировать файл", Toast.LENGTH_SHORT).show()
+                }
+            } catch (_: Exception) {
+                Toast.makeText(ctx, "Ошибка чтения файла", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF11182C))
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Bedtime, null, tint = Color(0xFF6C8CFF))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Цель сна: ${settings.targetSleepHours} ч", fontWeight = FontWeight.SemiBold)
+                }
+                Slider(
+                    value = settings.targetSleepHours.toFloat(),
+                    onValueChange = {
+                        vm.updateSettings(settings.copy(targetSleepHours = (it * 2).toInt() / 2.0))
+                    },
+                    valueRange = 7f..10f,
+                    steps = 5
+                )
+                Text("Рекомендуется 7.5–8.5 ч при 12-часовых сменах", fontSize = 11.sp, color = Color(0xFF8B96B8))
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF11182C))
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Text("Калибровка графика 2/2/2/2", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                Text("Если сегодня первый день цикла (Д1), нажмите кнопку — приложение пересчитает даты.", fontSize = 12.sp, color = Color(0xFF8B96B8))
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        vm.calibrateCycleTodayIsD1()
+                        Toast.makeText(ctx, "Сегодня установлен как Д1", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Refresh, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Сегодня — день Д1")
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF11182C))
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Text("Напоминания", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(
+                        checked = settings.remindersEnabled,
+                        onCheckedChange = { vm.updateSettings(settings.copy(remindersEnabled = it)) }
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Отбой, кофеин, дневной сон", fontSize = 13.sp)
+                }
+                Text(
+                    "Напоминания планируются автоматически под выбранный день цикла.",
+                    fontSize = 11.sp, color = Color(0xFF8B96B8)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF11182C))
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Диагностика EMUI", fontWeight = FontWeight.SemiBold)
+                    IconButton(onClick = { diagTick++ }) {
+                        Icon(Icons.Default.Refresh, "Обновить")
+                    }
+                }
+                val micOk = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                val notifOk = Build.VERSION.SDK_INT < 33 ||
+                    ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                val exactOk = Build.VERSION.SDK_INT < 31 ||
+                    (ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms()
+                val battOk = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager)
+                    .isIgnoringBatteryOptimizations(ctx.packageName)
+                val trackOk = SleepTrackingService.isRunning
+
+                key(diagTick) {
+                    DiagRow("Микрофон", micOk)
+                    DiagRow("Уведомления", notifOk)
+                    DiagRow("Точные будильники", exactOk)
+                    DiagRow("Оптимизация батареи отключена", battOk)
+                    DiagRow("Трекер сна запущен", trackOk)
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "1. Батарея → Запуск приложений → SleepShift → Управлять вручную: Автозапуск, Косвенный запуск, Работа в фоне.\n" +
+                        "2. Батарея → Отключить оптимизацию батареи.\n" +
+                        "3. В списке недавних приложений закрепите карточку (замок).",
+                    fontSize = 12.sp, color = Color(0xFFC6D0F2)
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(onClick = {
+                    try {
+                        val i = Intent().setClassName(
+                            "com.huawei.systemmanager",
+                            "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"
+                        )
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        ctx.startActivity(i)
+                    } catch (_: Exception) {
+                        val i = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:${ctx.packageName}")
+                        )
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        ctx.startActivity(i)
+                    }
+                }, Modifier.fillMaxWidth()) { Text("Открыть автозапуск Huawei") }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF11182C))
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Text("Разрешения", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = onRequestAudio, Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.Mic, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Разрешить микрофон")
+                }
+                Spacer(Modifier.height(6.dp))
+                Button(onClick = onRequestNotif, Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.Notifications, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Разрешить уведомления")
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { AlarmScheduler.openExactAlarmSettings(ctx) },
+                    Modifier.fillMaxWidth()
+                ) { Text("Точные будильники") }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(onClick = {
+                    val i = Intent(
+                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:${ctx.packageName}")
+                    )
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ctx.startActivity(i)
+                }, Modifier.fillMaxWidth()) {
+                    Text("Игнорировать оптимизацию батареи")
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF11182C))
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Text("Данные и резервная копия", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        val path = vm.exportToDownloads()
+                        Toast.makeText(
+                            ctx,
+                            if (path != null) "Сохранено: $path" else "Не удалось сохранить",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Save, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Сохранить в Download/SleepShift")
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = {
+                        val json = vm.exportJson()
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "SleepShift backup")
+                            putExtra(Intent.EXTRA_TEXT, json)
+                        }
+                        ctx.startActivity(Intent.createChooser(send, "Экспорт данных SleepShift"))
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Share, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Поделиться JSON")
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { importLauncher.launch("*/*") },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.OpenInNew, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Импортировать из файла")
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = {
+                        vm.clearAllData()
+                        Toast.makeText(ctx, "Все данные удалены", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF6B6B))
+                ) {
+                    Icon(Icons.Default.Delete, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Удалить все данные")
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("Данные хранятся локально в зашифрованном виде (AES-256).", fontSize = 11.sp, color = Color(0xFF8B96B8))
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "SleepShift не является медицинским устройством и не заменяет консультацию врача.",
+            fontSize = 11.sp, color = Color(0xFF6D7AA3)
+        )
+    }
+}
+
+@Composable
+private fun DiagRow(label: String, ok: Boolean) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            if (ok) Icons.Default.CheckCircle else Icons.Default.Cancel,
+            null,
+            tint = if (ok) Color(0xFF39D98A) else Color(0xFFFF6B6B),
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(label, fontSize = 13.sp, color = Color(0xFFC6D0F2))
+    }
+}
