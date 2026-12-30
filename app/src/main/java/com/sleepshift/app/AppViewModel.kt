@@ -125,7 +125,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _sessions.value = list
         store.saveSessions(list)
     }
-
+ fun deleteSession(id: Long) {
+    val newList = _sessions.value.filterNot { it.id == id }
+    _sessions.value = newList
+    store.saveSessions(newList)
+}
     fun exportJson(): String = store.exportJson()
 
     fun exportToDownloads(): String? = store.exportToDownloads()
