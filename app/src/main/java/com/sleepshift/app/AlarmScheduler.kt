@@ -1,131 +1,211 @@
 package com.sleepshift.app
 
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.Service
-import android.content.BroadcastReceiver
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
-import android.hardware.Sensor
-import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
-import android.hardware.SensorManager
+import android.net.Uri
 import android.os.Build
-import android.os.IBinder
-import androidx.core.app.NotificationCompat
-import androidx.core.app.ServiceCompat
-import kotlinx.coroutines.*
-import kotlin.math.sqrt
+import android.provider.Settings
+import java.util.Calendar
 
-class SmartAlarmStartReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        val deadline = intent.getLongExtra("deadline", 0L)
-        val svc = Intent(context, SmartAlarmService::class.java).putExtra("deadline", deadline)
-        if (Build.VERSION.SDK_INT >= 26) {
-            context.startForegroundService(svc)
-        } else {
-            context.startService(svc)
-        }
-    }
-}
+object AlarmScheduler {
+    private const val PREFS = "sleep_prefs"
+    private const val KEY_ENABLED = "alarm_enabled"
+    private const val KEY_HOUR = "alarm_hour"
+    private const val KEY_MIN = "alarm_min"
+    private const val KEY_WINDOW = "alarm_window"
+    private const val KEY_SMART = "alarm_smart"
 
-class SmartAlarmService : Service(), SensorEventListener {
-    private var sensorManager: SensorManager? = null
-    private var accel: Sensor? = null
-    private var deadlineMillis = 0L
-    private var startMillis = 0L
-    private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
-    private var triggered = false
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    override fun onCreate() {
-        super.onCreate()
-        sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
-        accel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    fun isEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_ENABLED, false)
+
+    fun getTime(ctx: Context): Pair<Int, Int> =
+        prefs(ctx).getInt(KEY_HOUR, 6) to prefs(ctx).getInt(KEY_MIN, 30)
+
+    fun getWindow(ctx: Context): Int = prefs(ctx).getInt(KEY_WINDOW, 30)
+
+    fun isSmartEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_SMART, true)
+
+    fun setWindow(ctx: Context, minutes: Int) {
+        prefs(ctx).edit().putInt(KEY_WINDOW, minutes).apply()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        deadlineMillis = intent?.getLongExtra("deadline", 0L) ?: 0L
-        if (deadlineMillis <= 0L) {
-            val cal = java.util.Calendar.getInstance()
-            val (h, m) = AlarmScheduler.getTime(this)
-            cal.set(java.util.Calendar.HOUR_OF_DAY, h)
-            cal.set(java.util.Calendar.MINUTE, m)
-            cal.set(java.util.Calendar.SECOND, 0)
-            if (cal.timeInMillis <= System.currentTimeMillis()) cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
-            deadlineMillis = cal.timeInMillis
+    fun setSmartEnabled(ctx: Context, enabled: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_SMART, enabled).apply()
+    }
+
+    fun setEnabled(ctx: Context, enabled: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_ENABLED, enabled).apply()
+        if (enabled) schedule(ctx) else cancel(ctx)
+    }
+
+    fun setTime(ctx: Context, hour: Int, minute: Int) {
+        prefs(ctx).edit().putInt(KEY_HOUR, hour).putInt(KEY_MIN, minute).apply()
+        if (isEnabled(ctx)) schedule(ctx)
+    }
+
+    fun syncAlarmToDay(ctx: Context, day: CycleDay) {
+        val (eh, em) = parseHourMin(day.alarmEnd)
+        val win = windowMinutesBetween(day.alarmStart, day.alarmEnd)
+        prefs(ctx).edit()
+            .putInt(KEY_HOUR, eh)
+            .putInt(KEY_MIN, em)
+            .putInt(KEY_WINDOW, win)
+            .apply()
+        if (isEnabled(ctx)) schedule(ctx)
+    }
+
+    fun schedule(ctx: Context) {
+        val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val (h, m) = getTime(ctx)
+        val window = getWindow(ctx)
+        val smart = isSmartEnabled(ctx)
+
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, h)
+            set(Calendar.MINUTE, m)
+            set(Calendar.SECOND, 0)
+            if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR, 1)
         }
-        startMillis = System.currentTimeMillis()
-        triggered = false
+        val deadline = cal.timeInMillis
 
-        createChannel()
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Умный будильник")
-            .setContentText("Следим за фазой сна до пробуждения")
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setOngoing(true)
-            .build()
+        val pi = pendingIntent(ctx)
+        if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) return
+        am.setAlarmClock(AlarmManager.AlarmClockInfo(deadline, pi), pi)
 
-        val type = if (Build.VERSION.SDK_INT >= 34)
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-        else 0
-        ServiceCompat.startForeground(this, 2, notification, type)
-
-        sensorManager?.registerListener(this, accel, SensorManager.SENSOR_DELAY_NORMAL)
-
-        scope.launch {
-            while (isActive && !triggered) {
-                val now = System.currentTimeMillis()
-                if (now >= deadlineMillis - 60_000L) {
-                    fireAlarm()
-                    break
-                }
-                delay(1000)
+        if (smart && window > 0) {
+            val startAt = (deadline - window * 60_000L)
+                .coerceAtLeast(System.currentTimeMillis() + 2000L)
+            val smartIntent = Intent(ctx, SmartAlarmStartReceiver::class.java).apply {
+                putExtra("deadline", deadline)
             }
-        }
-        return START_STICKY
-    }
-
-    override fun onSensorChanged(event: SensorEvent?) {
-        if (triggered || event?.sensor?.type != Sensor.TYPE_ACCELEROMETER) return
-        val now = System.currentTimeMillis()
-        if (now - startMillis < 90_000L) return // даём 1.5 минуты на успокоение
-        val x = event.values[0]; val y = event.values[1]; val z = event.values[2]
-        val mag = sqrt((x * x + y * y + z * z).toDouble())
-        if (mag > 11.3) {
-            fireAlarm()
+            val smartPi = PendingIntent.getBroadcast(
+                ctx, 55, smartIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            am.setAlarmClock(AlarmManager.AlarmClockInfo(startAt, smartPi), smartPi)
         }
     }
 
-    private fun fireAlarm() {
-        if (triggered) return
-        triggered = true
-        val intent = Intent(this, AlarmReceiver::class.java).apply {
-            putExtra("smart", true)
+    fun cancel(ctx: Context) {
+        val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        am.cancel(pendingIntent(ctx))
+        val smartIntent = Intent(ctx, SmartAlarmStartReceiver::class.java)
+        val smartPi = PendingIntent.getBroadcast(
+            ctx, 55, smartIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        am.cancel(smartPi)
+    }
+
+    fun scheduleReminders(ctx: Context, day: CycleDay, settings: AppSettings) {
+        val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        cancelReminders(ctx)
+        if (!settings.remindersEnabled) return
+
+        val bedCal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, day.sleepStartHour)
+            set(Calendar.MINUTE, day.sleepStartMin)
+            set(Calendar.SECOND, 0)
+            add(Calendar.MINUTE, -35)
+            if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR, 1)
         }
-        sendBroadcast(intent)
-        stopSelf()
-    }
+        scheduleReminder(
+            ctx, am, 101, "bedtime",
+            "Скоро отбой",
+            "Через 35 минут — окно сна. Уберите яркий экран и кофеин.",
+            bedCal.timeInMillis
+        )
 
-    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+        val cafCal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, day.caffeineHour)
+            set(Calendar.MINUTE, day.caffeineMin)
+            set(Calendar.SECOND, 0)
+            if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR, 1)
+        }
+        scheduleReminder(
+            ctx, am, 102, "caffeine",
+            "Лимит кофеина",
+            "Последний допустимый кофеин на сегодня — ${day.caffeineCutoff}.",
+            cafCal.timeInMillis
+        )
 
-    override fun onDestroy() {
-        sensorManager?.unregisterListener(this)
-        scope.cancel()
-        super.onDestroy()
-    }
-
-    override fun onBind(intent: Intent?): IBinder? = null
-
-    private fun createChannel() {
-        if (Build.VERSION.SDK_INT >= 26) {
-            val ch = NotificationChannel(CHANNEL_ID, "Умный будильник", NotificationManager.IMPORTANCE_LOW)
-            getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
+        if (day.napDurationMin > 0) {
+            val napCal = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, day.napHour)
+                set(Calendar.MINUTE, day.napMin)
+                set(Calendar.SECOND, 0)
+                if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR, 1)
+            }
+            scheduleReminder(
+                ctx, am, 103, "nap",
+                "Окно дневного сна",
+                day.nap,
+                napCal.timeInMillis
+            )
         }
     }
 
-    companion object {
-        const val CHANNEL_ID = "smart_alarm_service"
-        @Volatile var isRunning = false
+    private fun scheduleReminder(
+        ctx: Context,
+        am: AlarmManager,
+        code: Int,
+        type: String,
+        title: String,
+        text: String,
+        at: Long
+    ) {
+        val intent = Intent(ctx, ReminderReceiver::class.java).apply {
+            putExtra("type", type)
+            putExtra("title", title)
+            putExtra("text", text)
+        }
+        val pi = PendingIntent.getBroadcast(
+            ctx, code, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+        } else {
+            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+        }
+    }
+
+    fun cancelReminders(ctx: Context) {
+        val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        listOf(101, 102, 103).forEach { code ->
+            val pi = PendingIntent.getBroadcast(
+                ctx, code, Intent(ctx, ReminderReceiver::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            am.cancel(pi)
+        }
+    }
+
+    private fun pendingIntent(ctx: Context): PendingIntent {
+        val intent = Intent(ctx, AlarmReceiver::class.java)
+        return PendingIntent.getBroadcast(
+            ctx, 42, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    fun rescheduleIfEnabled(ctx: Context) {
+        if (isEnabled(ctx)) schedule(ctx)
+        val store = SleepStore(ctx)
+        val settings = store.loadSettings()
+        val day = CYCLE[currentCycleIndex(settings)]
+        scheduleReminders(ctx, day, settings)
+    }
+
+    fun openExactAlarmSettings(ctx: Context) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            val i = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+            i.data = Uri.parse("package:${ctx.packageName}")
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(i)
+        }
     }
 }
